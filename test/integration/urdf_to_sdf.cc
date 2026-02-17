@@ -20,6 +20,7 @@
 
 #include "sdf/Frame.hh"
 #include "sdf/Joint.hh"
+#include "sdf/JointAxis.hh"
 #include "sdf/Link.hh"
 #include "sdf/Model.hh"
 #include "sdf/parser.hh"
@@ -89,6 +90,93 @@ TEST(URDF2SDF, ValidContinuousJointedURDF)
   EXPECT_TRUE(model->LinkNameExists("link1"));
   EXPECT_TRUE(model->LinkNameExists("link2"));
   EXPECT_TRUE(model->JointNameExists("joint1_2"));
+}
+
+//////////////////////////////////////////////////
+TEST(URDF2SDF, FloatingJointOriginTranslation)
+{
+  // floating joint with non-zero origin
+  const std::string testFile =
+      sdf::testing::TestFile("integration", "floating_joint_origin.urdf");
+
+  sdf::ParserConfig config;
+  sdf::Root root;
+  sdf::Errors errors = root.Load(testFile, config);
+
+  ASSERT_TRUE(errors.empty()) << errors;
+
+  const sdf::Model *model = root.Model();
+  ASSERT_NE(nullptr, model);
+
+  EXPECT_EQ("test_floating_joint", model->Name());
+  EXPECT_TRUE(model->LinkNameExists("base_link"));
+  EXPECT_TRUE(model->LinkNameExists("floating_link"));
+  EXPECT_TRUE(model->JointNameExists("floating_joint"));
+
+  const sdf::Link *floatingLink = model->LinkByName("floating_link");
+  ASSERT_NE(nullptr, floatingLink);
+
+  // urdf floating_joint origin: xyz="1.0 2.0 3.0" rpy="0.0 0.5 1.57"
+  const gz::math::Pose3d expectedChildLinkPose(1.0, 2.0, 3.0, 0.0, 0.5, 1.57);
+  EXPECT_EQ(expectedChildLinkPose, floatingLink->RawPose());
+
+  EXPECT_EQ("base_link", floatingLink->PoseRelativeTo());
+
+  const sdf::Joint *joint = model->JointByName("floating_joint");
+  ASSERT_NE(nullptr, joint);
+  EXPECT_EQ("base_link", joint->ParentName());
+  EXPECT_EQ("floating_link", joint->ChildName());
+
+  // joint pose shld be equal to identity, since 
+  // the joint offset is applied to the child_link pose, not the joint itself
+  const gz::math::Pose3d identityPose = gz::math::Pose3d::Zero;
+  EXPECT_EQ(identityPose, joint->RawPose());
+}
+
+//////////////////////////////////////////////////
+TEST(URDF2SDF, PlanarJointOriginTranslationURDF)
+{
+  // planar joint with non-zero origin
+  const std::string testFile =
+      sdf::testing::TestFile("integration", "planar_joint_origin.urdf");
+
+  sdf::ParserConfig config;
+  sdf::Root root;
+  sdf::Errors errors = root.Load(testFile, config);
+
+  ASSERT_TRUE(errors.empty()) << errors;
+
+  const sdf::Model *model = root.Model();
+  ASSERT_NE(nullptr, model);
+
+  EXPECT_EQ("test_planar_joint", model->Name());
+  EXPECT_TRUE(model->LinkNameExists("base_link"));
+  EXPECT_TRUE(model->LinkNameExists("planar_link"));
+  EXPECT_TRUE(model->JointNameExists("planar_joint"));
+
+  const sdf::Link *planarLink = model->LinkByName("planar_link");
+  ASSERT_NE(nullptr, planarLink);
+
+  // urdf planar_joint origin: xyz="0.5 1.0 0.0" rpy="0.0 0.0 0.785"
+  const gz::math::Pose3d expectedChildLinkPose(0.5, 1.0, 0.0, 0.0, 0.0, 0.785);
+  EXPECT_EQ(expectedChildLinkPose, planarLink->RawPose());
+
+  EXPECT_EQ("base_link", planarLink->PoseRelativeTo());
+
+  const sdf::Joint *joint = model->JointByName("planar_joint");
+  ASSERT_NE(nullptr, joint);
+  EXPECT_EQ("base_link", joint->ParentName());
+  EXPECT_EQ("planar_link", joint->ChildName());
+
+  const gz::math::Pose3d identityPose = gz::math::Pose3d::Zero;
+  EXPECT_EQ(identityPose, joint->RawPose());
+
+  // ensure link is constrained within the xy plane
+  // for the test case given, the translational plane
+  // is encoded within the xy plane
+  const sdf::JointAxis *axis = joint->Axis(0);
+  ASSERT_NE(nullptr, axis);
+  EXPECT_EQ(gz::math::Vector3d(0, 0, 1), axis->Xyz());
 }
 
 //////////////////////////////////////////////////

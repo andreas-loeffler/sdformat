@@ -303,6 +303,21 @@ urdf::Vector3 ParseVector3(const std::string &_str, double _scale)
   }
 }
 
+////////////////////////////////////////////////////////////////////////////////
+/// \brief Helper to check if a joint type is floating or planar.
+/// \param[in] _link urdf link whose parent joint type to be checked
+/// \return a bool 
+static bool IsFloatingOrPlanarJoint(const urdf::LinkConstSharedPtr &_link)
+{
+  if (!_link || !_link->parent_joint)
+  {
+    return false;
+  }
+
+  return (_link->parent_joint->type == urdf::Joint::FLOATING ||
+          _link->parent_joint->type == urdf::Joint::PLANAR);
+}
+
 /////////////////////////////////////////////////
 urdf::Vector3 ParseVector3(tinyxml2::XMLNode *_key, double _scale)
 {
@@ -2843,8 +2858,24 @@ void CreateLink(tinyxml2::XMLElement *_root,
   if (_link->parent_joint)
   {
     tinyxml2::XMLElement *pose = _root->GetDocument()->NewElement("pose");
-    pose->SetAttribute("relative_to", _link->parent_joint->name.c_str());
-    elem->LinkEndChild(pose);
+
+    if (IsFloatingOrPlanarJoint(_link))
+    {
+      gz::math::Pose3d parent_to_joint_origin_transform =
+          CopyPose(_link->parent_joint->parent_to_joint_origin_transform);
+      AddTransform(elem, parent_to_joint_origin_transform);
+
+      tinyxml2::XMLElement *poseElem = elem->FirstChildElement("pose");
+      if (poseElem)
+      {
+        poseElem->SetAttribute("relative_to", _link->getParent()->name.c_str());
+      }
+    }
+    else
+    {
+      pose->SetAttribute("relative_to", _link->parent_joint->name.c_str());
+      elem->LinkEndChild(pose);
+    }
   }
   else
   {
@@ -3025,7 +3056,10 @@ void CreateJoint(tinyxml2::XMLElement *_root,
         jtype = "prismatic";
         break;
       case urdf::Joint::FLOATING:
+        jtype = "floating";
+        break;
       case urdf::Joint::PLANAR:
+        jtype = "planar";
         break;
       case urdf::Joint::FIXED:
         jtype = "fixed";
@@ -3068,15 +3102,27 @@ void CreateJoint(tinyxml2::XMLElement *_root,
     {
       joint->SetAttribute("type", "revolute");
     }
+    else if (jtype == "floating" || jtype == "planar")
+    {
+      // @todo : add native support for floating and planar joints
+      joint->SetAttribute("type", "revolute");
+    }
     else
     {
       joint->SetAttribute("type", jtype.c_str());
     }
     joint->SetAttribute("name", _link->parent_joint->name.c_str());
-    // Add joint pose relative to parent link
-    AddTransform(
+    if (jtype != "floating" && jtype != "planar")
+    {
+      AddTransform(
         joint, CopyPose(_link->parent_joint->parent_to_joint_origin_transform));
+    }
     auto pose = joint->FirstChildElement("pose");
+    if (!pose)
+    {
+      pose = doc->NewElement("pose");
+      joint->LinkEndChild(pose);
+    }
     std::string relativeToAttr = _link->getParent()->name;
     if ("world" == relativeToAttr )
     {
@@ -3097,7 +3143,7 @@ void CreateJoint(tinyxml2::XMLElement *_root,
       AddKeyValue(jointAxisDynamics, "damping", "0");
       AddKeyValue(jointAxisDynamics, "friction", "0");
     }
-    else if (jtype != "fixed")
+    else if (jtype != "fixed" && jtype != "floating")
     {
       double jointAxisXyzArray[3] =
       { _link->parent_joint->axis.x,
